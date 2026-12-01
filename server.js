@@ -1,7 +1,10 @@
+require('dotenv').config();
 const express = require('express');
+const connectDB = require('./config/db');
 const userRoutes = require('./routes/userRoutes');
 const projectsRoutes = require('./routes/projectsRoutes');
-const skillsRoutes = require('./routes/skillsRoutes');
+const tasksRoutes = require('./routes/tasksRoutes');
+const { notFound, errorHandler } = require('./middleware/errorMiddleware');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -24,54 +27,48 @@ app.use((req, res, next) => {
 // Root endpoint - API-ის ინფორმაცია და ხელმისაწვდომი რესურსები
 app.get('/', (req, res) => {
   res.status(200).json({
-    message: 'Welcome to Sandro Katamadze Portfolio CRUD REST API',
+    message: 'Welcome to Sandro Katamadze MongoDB & Mongoose CRUD REST API',
     resources: {
-      user: {
-        base: '/api/user',
+      users: {
+        base: '/api/users',
+        alias: '/api/user',
         methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-        single: '/api/user/:id'
+        single: '/api/users/:id'
       },
       projects: {
         base: '/api/projects',
         methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
         single: '/api/projects/:id'
       },
-      skills: {
-        base: '/api/skills',
+      tasks: {
+        base: '/api/tasks',
         methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-        single: '/api/skills/:id'
+        single: '/api/tasks/:id'
       }
     }
   });
 });
 
 // Routes-ის ინტეგრაცია
-app.use('/api/user', userRoutes);
-app.use('/api/users', userRoutes); // მხარდაჭერილია როგორც მხოლობითი, ისე მრავლობითი ფორმა
+app.use('/api/users', userRoutes);
+app.use('/api/user', userRoutes); // შენარჩუნებულია წინა დავალების მხოლობითი ფორმაც
 app.use('/api/projects', projectsRoutes);
-app.use('/api/skills', skillsRoutes);
+app.use('/api/tasks', tasksRoutes);
 
-// 404 Not Found Middleware (არარსებული მისამართების დამუშავება)
-app.use((req, res, next) => {
-  res.status(404).json({
-    status: 404,
-    message: 'მოთხოვნილი მისამართი არ არსებობს (Endpoint not found)'
+// 404 Not Found და General Error Handling Middleware
+app.use(notFound);
+app.use(errorHandler);
+
+// მონაცემთა ბაზასთან დაკავშირება და სერვერის გაშვება
+const startServer = async () => {
+  await connectDB();
+  app.listen(PORT, () => {
+    console.log(`სერვერი წარმატებით გაეშვა პორტზე http://localhost:${PORT}`);
   });
-});
+};
 
-// General Error Handling Middleware (500 Internal Server Error)
-app.use((err, req, res, next) => {
-  console.error('სერვერის შეცდომა:', err);
-  res.status(err.status || 500).json({
-    status: err.status || 500,
-    message: err.message || 'სერვერის შიდა შეცდომა (Internal Server Error)',
-    error: err.message
-  });
-});
-
-// სერვერის გაშვება
-const server = app.listen(PORT, () => {
-  console.log(`სერვერი წარმატებით გაეშვა პორტზე http://localhost:${PORT}`);
-});
+if (require.main === module) {
+  startServer();
+}
 
 module.exports = app;

@@ -9,16 +9,12 @@ const {
   deleteUser
 } = require('../controllers/userController');
 
-// 1. GET /api/user - ყველა მომხმარებელი | 2. POST /api/user - ახალი მომხმარებელი
-// ასევე PUT, PATCH, DELETE უშუალოდ /api/user-ზე (როდესაც ერთადერთი პროფილია)
+// GET /api/users - ყველა მომხმარებელი | POST /api/users - ახალი მომხმარებელი
 router.route('/')
   .get(getAllUsers)
-  .post(createUser)
-  .put(updateUser)
-  .patch(patchUser)
-  .delete(deleteUser);
+  .post(createUser);
 
-// 3. GET /api/user/:id | 4. PUT /api/user/:id | 5. PATCH /api/user/:id | 6. DELETE /api/user/:id
+// GET, PUT, PATCH, DELETE /api/users/:id
 router.route('/:id')
   .get(getUserById)
   .put(updateUser)

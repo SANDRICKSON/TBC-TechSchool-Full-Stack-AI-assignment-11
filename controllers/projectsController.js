@@ -1,10 +1,29 @@
-const projects = require('../data/projects');
+const mongoose = require('mongoose');
+const Project = require('../models/Project');
+const User = require('../models/User');
+
+/**
+ * დამხმარე ფუნქცია მომხმარებლის ID-ის შესამოწმებლად
+ */
+const validateUserReference = async (userId) => {
+  if (!mongoose.Types.ObjectId.isValid(userId)) {
+    return { status: 400, message: 'მომხმარებლის (user) ID-ის ფორმატი არასწორია.' };
+  }
+  const existingUser = await User.findById(userId);
+  if (!existingUser) {
+    return { status: 404, message: `მომხმარებელი ID-ით ${userId} ვერ მოიძებნა.` };
+  }
+  return null;
+};
 
 /**
  * 1. GET /api/projects - ყველა პროექტის მიღება
  */
-const getAllProjects = (req, res, next) => {
+const getAllProjects = async (req, res, next) => {
   try {
+    const projects = await Project.find()
+      .populate('user', 'name email')
+      .sort({ createdAt: -1 });
     res.status(200).json(projects);
   } catch (error) {
     next(error);
@@ -14,18 +33,18 @@ const getAllProjects = (req, res, next) => {
 /**
  * 2. GET /api/projects/:id - კონკრეტული პროექტის მიღება ID-ით
  */
-const getProjectById = (req, res, next) => {
+const getProjectById = async (req, res, next) => {
   try {
-    const id = parseInt(req.params.id, 10);
+    const { id } = req.params;
 
-    if (isNaN(id) || id <= 0) {
+    if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({
         status: 400,
-        message: 'არასწორი ID ფორმატი. ID უნდა იყოს დადებითი მთელი რიცხვი.'
+        message: 'არასწორი MongoDB ID ფორმატი.'
       });
     }
 
-    const project = projects.find(p => p.id === id);
+    const project = await Project.findById(id).populate('user', 'name email');
 
     if (!project) {
       return res.status(404).json({
@@ -43,53 +62,36 @@ const getProjectById = (req, res, next) => {
 /**
  * 3. POST /api/projects - ახალი პროექტის დამატება
  */
-const createProject = (req, res, next) => {
+const createProject = async (req, res, next) => {
   try {
-    const { name, description, technologies, github, demo } = req.body;
+    const { title, description, status, user } = req.body || {};
 
-    // ვალიდაცია: name და description სავალდებულოა
-    if (!name || typeof name !== 'string' || !name.trim()) {
+    if (!title || !description) {
       return res.status(400).json({
         status: 400,
-        message: 'პროექტის დასახელება (name) სავალდებულოა და უნდა იყოს ტექსტური ტიპის.'
+        message: 'პროექტის სათაური (title) და აღწერა (description) სავალდებულოა.'
       });
     }
 
-    if (!description || typeof description !== 'string' || !description.trim()) {
-      return res.status(400).json({
-        status: 400,
-        message: 'პროექტის აღწერა (description) სავალდებულოა და უნდა იყოს ტექსტური ტიპის.'
-      });
-    }
-
-    // technologies ვალიდაცია (თუ გადმოცემულია, უნდა იყოს მასივი ან სტრინგი)
-    let techArray = [];
-    if (technologies !== undefined) {
-      if (Array.isArray(technologies)) {
-        techArray = technologies.map(t => String(t).trim()).filter(Boolean);
-      } else if (typeof technologies === 'string' && technologies.trim()) {
-        techArray = [technologies.trim()];
-      } else {
-        return res.status(400).json({
-          status: 400,
-          message: 'ტექნოლოგიები (technologies) უნდა იყოს მასივი (Array) ან ტექსტი.'
-        });
+    if (user !== undefined && user !== null && user !== '') {
+      const userError = await validateUserReference(user);
+      if (userError) {
+        return res.status(userError.status).json(userError);
       }
     }
 
-    // ახალი ID-ის გენერირება
-    const newId = projects.length > 0 ? Math.max(...projects.map(p => p.id)) + 1 : 1;
-
-    const newProject = {
-      id: newId,
-      name: name.trim(),
-      description: description.trim(),
-      technologies: techArray,
-      github: github ? String(github).trim() : null,
-      demo: demo ? String(demo).trim() : null
+    const projectData = {
+      title,
+      description,
+      user: user || null
     };
 
-    projects.push(newProject);
+    if (status !== undefined) {
+      projectData.status = status;
+    }
+
+    const newProject = await Project.create(projectData);
+    await newProject.populate('user', 'name email');
 
     res.status(201).json(newProject);
   } catch (error) {
@@ -100,67 +102,52 @@ const createProject = (req, res, next) => {
 /**
  * 4. PUT /api/projects/:id - არსებული პროექტის სრული განახლება
  */
-const updateProject = (req, res, next) => {
+const updateProject = async (req, res, next) => {
   try {
-    const id = parseInt(req.params.id, 10);
+    const { id } = req.params;
 
-    if (isNaN(id) || id <= 0) {
+    if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({
         status: 400,
-        message: 'არასწორი ID ფორმატი. ID უნდა იყოს დადებითი მთელი რიცხვი.'
+        message: 'არასწორი MongoDB ID ფორმატი.'
       });
     }
 
-    const index = projects.findIndex(p => p.id === id);
+    const { title, description, status, user } = req.body || {};
 
-    if (index === -1) {
+    if (!title || !description) {
+      return res.status(400).json({
+        status: 400,
+        message: 'PUT განახლებისთვის სათაური (title) და აღწერა (description) სავალდებულოა.'
+      });
+    }
+
+    if (user !== undefined && user !== null && user !== '') {
+      const userError = await validateUserReference(user);
+      if (userError) {
+        return res.status(userError.status).json(userError);
+      }
+    }
+
+    const updatedProject = await Project.findByIdAndUpdate(
+      id,
+      {
+        title,
+        description,
+        status: status !== undefined ? status : 'pending',
+        user: user || null
+      },
+      { new: true, runValidators: true }
+    ).populate('user', 'name email');
+
+    if (!updatedProject) {
       return res.status(404).json({
         status: 404,
         message: `პროექტი ID-ით ${id} ვერ მოიძებნა.`
       });
     }
 
-    const { name, description, technologies, github, demo } = req.body;
-
-    // PUT მეთოდისთვის სავალდებულოა ძირითადი ველები
-    if (!name || typeof name !== 'string' || !name.trim()) {
-      return res.status(400).json({
-        status: 400,
-        message: 'პროექტის დასახელება (name) სავალდებულოა და უნდა იყოს ტექსტური ტიპის.'
-      });
-    }
-
-    if (!description || typeof description !== 'string' || !description.trim()) {
-      return res.status(400).json({
-        status: 400,
-        message: 'პროექტის აღწერა (description) სავალდებულოა და უნდა იყოს ტექსტური ტიპის.'
-      });
-    }
-
-    let techArray = [];
-    if (technologies !== undefined) {
-      if (Array.isArray(technologies)) {
-        techArray = technologies.map(t => String(t).trim()).filter(Boolean);
-      } else if (typeof technologies === 'string' && technologies.trim()) {
-        techArray = [technologies.trim()];
-      } else {
-        return res.status(400).json({
-          status: 400,
-          message: 'ტექნოლოგიები (technologies) უნდა იყოს მასივი (Array) ან ტექსტი.'
-        });
-      }
-    }
-
-    projects[index] = {
-      id: id,
-      name: name.trim(),
-      description: description.trim(),
-      technologies: techArray,
-      github: github ? String(github).trim() : null,
-      demo: demo ? String(demo).trim() : null
-    };
-
-    res.status(200).json(projects[index]);
+    res.status(200).json(updatedProject);
   } catch (error) {
     next(error);
   }
@@ -169,83 +156,57 @@ const updateProject = (req, res, next) => {
 /**
  * 5. PATCH /api/projects/:id - არსებული პროექტის ნაწილობრივი განახლება
  */
-const patchProject = (req, res, next) => {
+const patchProject = async (req, res, next) => {
   try {
-    const id = parseInt(req.params.id, 10);
+    const { id } = req.params;
 
-    if (isNaN(id) || id <= 0) {
+    if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({
         status: 400,
-        message: 'არასწორი ID ფორმატი. ID უნდა იყოს დადებითი მთელი რიცხვი.'
+        message: 'არასწორი MongoDB ID ფორმატი.'
       });
     }
 
-    const index = projects.findIndex(p => p.id === id);
+    const { title, description, status, user } = req.body || {};
+    const updates = {};
 
-    if (index === -1) {
+    if (title !== undefined) updates.title = title;
+    if (description !== undefined) updates.description = description;
+    if (status !== undefined) updates.status = status;
+
+    if (user !== undefined) {
+      if (user === null || user === '') {
+        updates.user = null;
+      } else {
+        const userError = await validateUserReference(user);
+        if (userError) {
+          return res.status(userError.status).json(userError);
+        }
+        updates.user = user;
+      }
+    }
+
+    if (Object.keys(updates).length === 0) {
+      return res.status(400).json({
+        status: 400,
+        message: 'განახლებისთვის გთხოვთ მიუთითოთ მინიმუმ ერთი ველი (title, description, status, user).'
+      });
+    }
+
+    const updatedProject = await Project.findByIdAndUpdate(
+      id,
+      updates,
+      { new: true, runValidators: true }
+    ).populate('user', 'name email');
+
+    if (!updatedProject) {
       return res.status(404).json({
         status: 404,
         message: `პროექტი ID-ით ${id} ვერ მოიძებნა.`
       });
     }
 
-    const { name, description, technologies, github, demo } = req.body;
-
-    if (
-      name === undefined &&
-      description === undefined &&
-      technologies === undefined &&
-      github === undefined &&
-      demo === undefined
-    ) {
-      return res.status(400).json({
-        status: 400,
-        message: 'განახლებისთვის გთხოვთ მიუთითოთ მინიმუმ ერთი ველი (name, description, technologies, github, demo).'
-      });
-    }
-
-    if (name !== undefined) {
-      if (typeof name !== 'string' || !name.trim()) {
-        return res.status(400).json({
-          status: 400,
-          message: 'პროექტის დასახელება (name) უნდა იყოს არაცარიელი ტექსტი.'
-        });
-      }
-      projects[index].name = name.trim();
-    }
-
-    if (description !== undefined) {
-      if (typeof description !== 'string' || !description.trim()) {
-        return res.status(400).json({
-          status: 400,
-          message: 'პროექტის აღწერა (description) უნდა იყოს არაცარიელი ტექსტი.'
-        });
-      }
-      projects[index].description = description.trim();
-    }
-
-    if (technologies !== undefined) {
-      if (Array.isArray(technologies)) {
-        projects[index].technologies = technologies.map(t => String(t).trim()).filter(Boolean);
-      } else if (typeof technologies === 'string' && technologies.trim()) {
-        projects[index].technologies = [technologies.trim()];
-      } else {
-        return res.status(400).json({
-          status: 400,
-          message: 'ტექნოლოგიები (technologies) უნდა იყოს მასივი (Array) ან ტექსტი.'
-        });
-      }
-    }
-
-    if (github !== undefined) {
-      projects[index].github = github ? String(github).trim() : null;
-    }
-
-    if (demo !== undefined) {
-      projects[index].demo = demo ? String(demo).trim() : null;
-    }
-
-    res.status(200).json(projects[index]);
+    res.status(200).json(updatedProject);
   } catch (error) {
     next(error);
   }
@@ -254,31 +215,29 @@ const patchProject = (req, res, next) => {
 /**
  * 6. DELETE /api/projects/:id - პროექტის წაშლა
  */
-const deleteProject = (req, res, next) => {
+const deleteProject = async (req, res, next) => {
   try {
-    const id = parseInt(req.params.id, 10);
+    const { id } = req.params;
 
-    if (isNaN(id) || id <= 0) {
+    if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({
         status: 400,
-        message: 'არასწორი ID ფორმატი. ID უნდა იყოს დადებითი მთელი რიცხვი.'
+        message: 'არასწორი MongoDB ID ფორმატი.'
       });
     }
 
-    const index = projects.findIndex(p => p.id === id);
+    const deletedProject = await Project.findByIdAndDelete(id);
 
-    if (index === -1) {
+    if (!deletedProject) {
       return res.status(404).json({
         status: 404,
         message: `პროექტი ID-ით ${id} ვერ მოიძებნა.`
       });
     }
 
-    const deletedProject = projects.splice(index, 1)[0];
-
     res.status(200).json({
       message: `პროექტი ID-ით ${id} წარმატებით წაიშალა.`,
-      deletedProject: deletedProject
+      deletedProject
     });
   } catch (error) {
     next(error);
